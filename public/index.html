@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splendor 💎</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💎</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand">💎 <span>Splendor</span></div>
+  <div id="roomInfo" class="hidden">
+    Room <b id="roomCodeLabel"></b>
+    <button id="copyLinkBtn" class="ghost small">Copy invite link</button>
+  </div>
+  <div class="spacer"></div>
+  <div id="connPill" class="pill off">offline</div>
+  <button id="soundBtn" class="ghost small" title="Turn sounds on/off">🔔</button>
+  <button id="helpBtn" class="ghost small">How to play</button>
+  <button id="leaveBtn" class="ghost small hidden" title="Back to home">Leave</button>
+</header>
+
+<!-- ============ home ============ -->
+<main id="home" class="screen">
+  <div class="hero">
+    <h1>Splendor</h1>
+    <p class="tagline">The gem-collecting game — built for two, across any distance&nbsp;❤️</p>
+  </div>
+  <div class="homecards">
+    <div class="homecard">
+      <h2>Start a game</h2>
+      <input id="createName" placeholder="Your name" maxlength="20" autocomplete="off">
+      <button id="createBtn" class="primary">Create room</button>
+      <p class="hint">You’ll get a link to send to your partner.</p>
+    </div>
+    <div class="homecard">
+      <h2>Join your partner</h2>
+      <input id="joinName" placeholder="Your name" maxlength="20" autocomplete="off">
+      <input id="joinCode" placeholder="Room code (e.g. QZ7P)" maxlength="6" autocomplete="off">
+      <button id="joinBtn" class="primary">Join room</button>
+    </div>
+  </div>
+</main>
+
+<!-- ============ waiting ============ -->
+<main id="wait" class="screen hidden">
+  <div class="hero">
+    <h1 class="waitcode" id="waitCode">····</h1>
+    <p class="tagline">Send this link to your partner:</p>
+    <div class="linkrow">
+      <input id="inviteLink" readonly>
+      <button id="copyLinkBtn2" class="primary">Copy</button>
+    </div>
+    <p class="hint pulse">Waiting for them to join…</p>
+  </div>
+</main>
+
+<!-- ============ game ============ -->
+<main id="game" class="screen hidden">
+  <div id="layout">
+    <section id="boardcol">
+      <div id="oppPanel" class="playerPanel"></div>
+      <div id="board">
+        <div id="noblesRow"></div>
+        <div id="cardRows"></div>
+        <div id="bankRow"></div>
+      </div>
+      <div id="tray"></div>
+      <div id="myPanel" class="playerPanel me"></div>
+    </section>
+    <aside id="side">
+      <div id="feed"></div>
+      <div id="quickEmoji">
+        <button data-e="❤️">❤️</button><button data-e="😘">😘</button>
+        <button data-e="😤">😤</button><button data-e="😭">😭</button>
+        <button data-e="🔥">🔥</button><button data-e="gg ✨">gg ✨</button>
+      </div>
+      <form id="chatForm" autocomplete="off">
+        <input id="chatInput" placeholder="Say something…" maxlength="300">
+        <button class="primary small">Send</button>
+      </form>
+    </aside>
+  </div>
+  <div id="endOverlay" class="hidden"></div>
+</main>
+
+<div id="modalRoot" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+
+<dialog id="helpModal">
+  <h2>How to play Splendor</h2>
+  <p>Be the first to <b>15 prestige points</b>. Points come from purchased cards and noble visits.</p>
+  <h3>On your turn, do ONE of:</h3>
+  <ul>
+    <li><b>Take 3 gems</b> of different colors from the supply.</li>
+    <li><b>Take 2 gems</b> of the same color — only if that pile has 4 or more.</li>
+    <li><b>Reserve a card</b> (any face-up card, or blind from the top of a deck) and take 1 gold ★ joker. Max 3 reserved cards. Only you can buy your reserved cards.</li>
+    <li><b>Buy a card</b> — pay its gem cost. Gold ★ substitutes for any gem.</li>
+  </ul>
+  <h3>The engine 🛠️</h3>
+  <p>Every card you own gives a permanent <b>bonus gem</b> (the square in its top-right corner). Bonuses discount all your future purchases by that many gems — buy enough cards and expensive ones become free.</p>
+  <h3>Nobles 👑</h3>
+  <p>At the end of your turn, if your card bonuses meet a noble’s requirement, the noble visits you automatically for <b>3 points</b>. You can’t refuse (they’re nobility, after all).</p>
+  <h3>Odds and ends</h3>
+  <ul>
+    <li>You can never hold more than <b>10 tokens</b> — return the excess at the end of your turn.</li>
+    <li>When someone reaches 15 points, finish the round so both players have had equal turns. Most points wins; ties go to whoever bought <b>fewer</b> cards.</li>
+  </ul>
+  <form method="dialog"><button class="primary">Got it</button></form>
+</dialog>
+
+<script src="/cards.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
