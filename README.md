@@ -51,6 +51,9 @@ and take ~30s to wake on first visit.
 
 ## Tech
 
-Zero-dependency Node.js server (HTTP + Server-Sent Events), vanilla JS client.
-Server-authoritative rules engine (`game.js`) — clients only send intents, so the
-two of you can never desync.
+Zero-dependency Node.js server (plain HTTP/JSON), vanilla JS client. The client
+polls `/api/poll` about once a second for state and presence — deliberately *not*
+SSE/WebSockets, because some proxies and tunnels (notably Cloudflare quick tunnels)
+buffer streaming responses so they never reach the other player. Plain
+request/response works behind anything. Server-authoritative rules engine
+(`game.js`) — clients only send intents, so the two of you can never desync.

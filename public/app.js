@@ -1,4 +1,4 @@
-/* Splendor client. Talks to the server via JSON POSTs + one SSE stream. */
+/* Splendor client. Talks to the server via JSON POSTs; polls /api/poll for state. */
 (() => {
 'use strict';
 
@@ -19,7 +19,7 @@ let session = null;     // { code, playerId, secret, name }
 let latest = null;      // last SSE payload
 let sel = [];           // token take selection, e.g. ['w','u'] or ['r','r']
 let discardSel = {};    // gem -> count during forced discard
-let stream = null;
+let pollGen = 0;        // bumped to cancel an in-flight polling loop
 let soundOn = localStorage.getItem('splendor.sound') !== 'off';
 let prevTurnKey = null;
 let flashTimer = null;
@@ -112,6 +112,7 @@ function show(screen) {
   for (const id of ['home', 'wait', 'game']) $(id).classList.toggle('hidden', id !== screen);
   $('roomInfo').classList.toggle('hidden', screen === 'home');
   $('leaveBtn').classList.toggle('hidden', screen === 'home');
+  $('connPill').classList.toggle('hidden', screen === 'home'); // meaningless before a room
 }
 
 function inviteURL() {
@@ -125,20 +126,40 @@ function copyInvite() {
 }
 
 // ---------- connection ----------
-function connect() {
-  if (stream) stream.close();
-  const q = new URLSearchParams(creds()).toString();
-  stream = new EventSource('/api/stream?' + q);
-  stream.addEventListener('state', e => {
-    latest = JSON.parse(e.data);
-    $('connPill').textContent = 'live';
-    $('connPill').className = 'pill on';
-    render();
-  });
-  stream.onerror = () => {
+// We poll instead of streaming: SSE gets buffered to death by some tunnels/proxies
+// (Cloudflare quick tunnels never flush it), whereas plain POSTs work everywhere.
+// A generation counter lets a new connect() (or leaving) cancel the old loop, and
+// each tick waits for its response before scheduling the next — so slow networks
+// just poll slower instead of piling up overlapping requests.
+const POLL_MS = 1000;
+let lastPayload = '';   // skip re-rendering when the server state hasn't changed
+
+async function pollOnce() {
+  const r = await post('/api/poll', creds());
+  if (r.error) {
     $('connPill').textContent = 'reconnecting…';
     $('connPill').className = 'pill off';
+    return;
+  }
+  $('connPill').textContent = 'live';
+  $('connPill').className = 'pill on';
+  const s = JSON.stringify(r);
+  if (s === lastPayload) return; // identical snapshot — leave the DOM alone
+  lastPayload = s;
+  latest = r;
+  render();
+}
+
+function connect() {
+  const gen = ++pollGen;
+  lastPayload = '';
+  const tick = async () => {
+    if (gen !== pollGen) return;
+    await pollOnce();
+    if (gen !== pollGen) return;
+    setTimeout(tick, POLL_MS);
   };
+  tick();
 }
 
 // ---------- rendering ----------

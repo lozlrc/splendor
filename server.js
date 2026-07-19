@@ -11,7 +11,7 @@ const ROOM_TTL_MS = 1000 * 60 * 60 * 48; // rooms idle 48h are dropped
 
 const rooms = new Map(); // code -> room
 
-// room = { code, created, lastActive, players:[{id,secret,name,seat}], game, chat:[], subs:Set }
+// room = { code, created, lastActive, players:[{id,secret,name,seat}], game, chat:[], seen:Map }
 
 function makeCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -51,7 +51,7 @@ function loadRooms() {
     const dump = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     for (const r of dump) {
       if (Date.now() - r.lastActive > ROOM_TTL_MS) continue;
-      rooms.set(r.code, { ...r, subs: new Set() });
+      rooms.set(r.code, { ...r, seen: new Map() });
     }
     console.log(`restored ${rooms.size} room(s)`);
   } catch (e) { console.error('load failed:', e.message); }
@@ -59,18 +59,24 @@ function loadRooms() {
 
 setInterval(() => {
   for (const [code, r] of rooms) {
-    if (Date.now() - r.lastActive > ROOM_TTL_MS && r.subs.size === 0) rooms.delete(code);
+    if (Date.now() - r.lastActive > ROOM_TTL_MS) rooms.delete(code);
   }
   saveSoon();
 }, 1000 * 60 * 30).unref();
 
-// ---------- realtime ----------
+// ---------- realtime (poll-based) ----------
+// Clients poll /api/poll about once a second. We stamp each player's last poll
+// time and derive presence from it. This deliberately avoids SSE/streaming:
+// some proxies and tunnels (notably Cloudflare quick tunnels) buffer
+// text/event-stream responses, so the stream headers arrive but no data ever
+// reaches the client. Plain request/response polling works behind anything.
+const PRESENCE_TTL_MS = 15000; // a player is "online" if they polled this recently
 
 function presence(room) {
   const online = [false, false];
-  for (const sub of room.subs) {
-    const pl = room.players.find(p => p.id === sub.playerId);
-    if (pl) online[pl.seat] = true;
+  const now = Date.now();
+  for (const p of room.players) {
+    if (now - (room.seen.get(p.id) || 0) < PRESENCE_TTL_MS) online[p.seat] = true;
   }
   return online;
 }
@@ -86,26 +92,6 @@ function payloadFor(room, seat) {
     state: room.game ? game.sanitize(room.game, seat) : null,
   };
 }
-
-function send(sub, room) {
-  const pl = room.players.find(p => p.id === sub.playerId);
-  if (!pl) return;
-  try {
-    sub.res.write(`event: state\ndata: ${JSON.stringify(payloadFor(room, pl.seat))}\n\n`);
-  } catch { room.subs.delete(sub); }
-}
-
-function broadcast(room) {
-  for (const sub of room.subs) send(sub, room);
-}
-
-setInterval(() => {
-  for (const room of rooms.values()) {
-    for (const sub of room.subs) {
-      try { sub.res.write(':ping\n\n'); } catch { room.subs.delete(sub); }
-    }
-  }
-}, 25000).unref();
 
 // ---------- api ----------
 
@@ -127,7 +113,7 @@ const api = {
   create(body) {
     const room = {
       code: makeCode(), created: Date.now(), lastActive: Date.now(),
-      players: [], game: null, chat: [], subs: new Set(),
+      players: [], game: null, chat: [], seen: new Map(),
     };
     const player = {
       id: crypto.randomUUID(), secret: crypto.randomBytes(16).toString('hex'),
@@ -150,8 +136,8 @@ const api = {
     room.players.push(player);
     startGame(room);
     room.lastActive = Date.now();
+    room.seen.set(player.id, Date.now());
     saveSoon();
-    broadcast(room);
     return { code: room.code, playerId: player.id, secret: player.secret, seat: 1 };
   },
 
@@ -160,6 +146,16 @@ const api = {
     const player = auth(room, body);
     if (!player) return { error: 'stale' };
     return { code: room.code, seat: player.seat, name: player.name };
+  },
+
+  // Heartbeat + state fetch in one. Clients call this ~1×/s; it refreshes the
+  // caller's presence and returns the full state snapshot for their seat.
+  poll(body) {
+    const room = rooms.get(String(body.code || '').toUpperCase().trim());
+    const player = auth(room, body);
+    if (!player) return { error: 'Not in this room — rejoin from the home page' };
+    room.seen.set(player.id, Date.now());
+    return payloadFor(room, player.seat);
   },
 
   action(body) {
@@ -175,7 +171,6 @@ const api = {
         room.chat.push({ t: Date.now(), seat: player.seat, name: player.name, text });
         if (room.chat.length > 200) room.chat.splice(0, room.chat.length - 200);
         saveSoon();
-        broadcast(room);
       }
       return { ok: true };
     }
@@ -184,16 +179,12 @@ const api = {
       if (!room.game || room.game.phase !== 'ended') return { error: 'The game is still going' };
       startGame(room);
       saveSoon();
-      broadcast(room);
       return { ok: true };
     }
 
     if (!room.game) return { error: 'Waiting for your partner to join' };
     const result = game.applyAction(room.game, player.seat, a);
-    if (result.ok) {
-      saveSoon();
-      broadcast(room);
-    }
+    if (result.ok) saveSoon();
     return result;
   },
 };
@@ -236,32 +227,6 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     return res.end('ok');
-  }
-
-  // SSE stream
-  if (req.method === 'GET' && url.pathname === '/api/stream') {
-    const room = rooms.get(String(url.searchParams.get('code') || '').toUpperCase());
-    const player = room && room.players.find(p =>
-      p.id === url.searchParams.get('playerId') && p.secret === url.searchParams.get('secret'));
-    if (!player) {
-      res.writeHead(403, { 'Content-Type': 'text/plain' });
-      return res.end('forbidden');
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.write(':connected\n\n');
-    const sub = { res, playerId: player.id };
-    room.subs.add(sub);
-    broadcast(room); // presence changed for everyone
-    req.on('close', () => {
-      room.subs.delete(sub);
-      broadcast(room);
-    });
-    return;
   }
 
   // JSON API
