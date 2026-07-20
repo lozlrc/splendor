@@ -505,11 +505,16 @@ function renderPanel(root, st, seat) {
 
   const reserved = p.reserved.map((r, i) => {
     if (r.id === undefined) {
-      return `<span class="minicard back t${r.tier}" title="A hidden card reserved from the Tier ${r.tier} deck"></span>`;
+      // Reserved blind from a deck — secret to the opponent, as in real Splendor.
+      return `<span class="minicard back t${r.tier}" title="A card reserved blind from the Tier ${r.tier} deck — secret until it's bought"></span>`;
     }
     const c = cardById.get(r.id);
-    const label = `${r.hidden ? '(secret) ' : ''}Tier ${c.tier} ${GEM_NAMES[c.bonus]} card`;
-    return `<span class="minicard" data-res="${isMe ? i : ''}" title="${label}${isMe ? ' — click to buy' : ''}">
+    if (isMe) {
+      return `<span class="minicard" data-res="${i}" title="Your reserved Tier ${c.tier} ${GEM_NAMES[c.bonus]} card — click to buy">
+        <span class="mpts">${c.points || ''}</span><span class="sq ${c.bonus}"></span></span>`;
+    }
+    // Opponent's face-up reserve: public information — let the viewer inspect its cost.
+    return `<span class="minicard" data-inspect="${c.id}" title="${esc(latest.names[seat] || 'Opponent')}'s reserved Tier ${c.tier} ${GEM_NAMES[c.bonus]} card — click to see its cost">
       <span class="mpts">${c.points || ''}</span><span class="sq ${c.bonus}"></span></span>`;
   }).join('');
 
@@ -715,6 +720,44 @@ function showCardModal(card, ctx) {
   $('mCancel').onclick = closeModal;
 }
 
+// Read-only look at the opponent's face-up reserved card: its cost after her
+// bonuses, and whether her current tokens already cover it. All public info.
+function showInspectModal(card, opp, oppName) {
+  if (!card || !opp) return;
+  const name = esc(oppName || 'Your opponent');
+
+  const net = {};
+  let anyCost = false;
+  for (const c of COLORS) {
+    net[c] = Math.max(0, (card.cost[c] || 0) - (opp.bonuses[c] || 0));
+    if (net[c] > 0) anyCost = true;
+  }
+  const netBits = COLORS.filter(c => net[c] > 0)
+    .map(c => `<span class="cost ${c}">${net[c]}</span>`).join(' ');
+
+  const pay = paymentFor(opp, card); // non-null => she can afford it now
+  let status;
+  if (pay) {
+    status = `<div class="payrow" style="color:var(--danger);font-weight:650">⚠️ ${name} can already afford this — she can buy it on her turn.</div>`;
+  } else {
+    const short = COLORS.filter(c => net[c] > (opp.tokens[c] || 0))
+      .map(c => `<span class="cost ${c}">${net[c] - (opp.tokens[c] || 0)}</span>`).join(' ');
+    const gold = opp.tokens.gold || 0;
+    status = `<div class="payrow">${name} still needs ${short} to afford it${gold ? ` &nbsp;(she holds ${gold} gold ★ that can fill in)` : ''}.</div>`;
+  }
+
+  openModal(`<div class="modal" data-kind="inspect">
+    <h3>${name}'s reserved card</h3>
+    ${cardEl(card, 'bigcard')}
+    <div class="payrow">${anyCost ? `Cost after her bonuses: ${netBits}` : `Free for her — her bonuses already cover it`}</div>
+    ${status}
+    <div class="btns"><button id="mCancel" class="ghost">Close</button></div>
+    <p class="hint" style="margin:0">Face-up reserves are public in Splendor; cards reserved blind from a deck stay hidden.</p>
+  </div>`);
+  openCardCtx = null;
+  $('mCancel').onclick = closeModal;
+}
+
 // ---------- event wiring ----------
 function wire() {
   $('createBtn').onclick = async () => {
@@ -797,6 +840,12 @@ function wire() {
       const i = +res.dataset.res;
       const mine = st.players[latest.you].reserved[i];
       return showCardModal(cardById.get(mine.id), { kind: 'reserve', index: i });
+    }
+
+    const inspect = e.target.closest('[data-inspect]');
+    if (inspect) {
+      const oppSeat = 1 - latest.you;
+      return showInspectModal(cardById.get(+inspect.dataset.inspect), st.players[oppSeat], latest.names[oppSeat]);
     }
 
     if (e.target.id === 'takeBtn') return onTake(st);
